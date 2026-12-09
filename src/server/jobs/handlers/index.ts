@@ -5,6 +5,7 @@ import { probe } from "../../media/ffmpeg";
 import { assembleVideo } from "../../pipeline/assemble";
 import { failScene, qcUnavailable, runQc, runStage } from "../../pipeline/build";
 import { commentPost, failPost, publishPost } from "../../pipeline/publish";
+import { analyzeReference, failReference } from "../../pipeline/reference";
 import { writeScripts } from "../../pipeline/script";
 
 /** Kiểu dữ liệu của từng loại job. Thêm loại mới ở đây, ở `handlers` và ở `timeoutMs`. */
@@ -22,6 +23,8 @@ export type JobPayloads = {
   "post.publish": { postId: number };
   /** Xác nhận Reel đã lên rồi comment link tiếp thị. */
   "post.comment": { postId: number };
+  /** Rút bộ khung từ một video mẫu rồi xoá tệp video đó. */
+  "reference.analyze": { referenceId: number };
 };
 
 export type JobType = keyof JobPayloads;
@@ -44,6 +47,7 @@ export const handlers: { [T in JobType]: Handler<T> } = {
   "video.assemble": ({ videoId }, { db }) => assembleVideo(db, videoId),
   "post.publish": ({ postId }, { db }) => publishPost(db, postId),
   "post.comment": ({ postId }, { db }) => commentPost(db, postId),
+  "reference.analyze": ({ referenceId }, { db }) => analyzeReference(db, referenceId),
 };
 
 /** Giới hạn thời gian của một lượt chạy. Việc chờ dịch vụ ngoài dùng DeferJob nên mỗi lượt đều ngắn. */
@@ -56,10 +60,11 @@ export const timeoutMs: Record<JobType, number> = {
   "video.assemble": 10 * 60_000,
   "post.publish": 8 * 60_000,
   "post.comment": 90_000,
+  "reference.analyze": 12 * 60_000,
 };
 
 /** Khi một job bỏ cuộc hẳn: ghi lỗi vào đúng chỗ người dùng sẽ nhìn (cảnh, video, bài đăng). */
-export const onGiveUp: { [T in JobType]?: (payload: JobPayloads[T], message: string, ctx: JobContext) => void } = {
+export const onGiveUp: { [T in JobType]?: (payload: JobPayloads[T], message: string, ctx: JobContext) => void | Promise<void> } = {
   "video.script": ({ videoIds }, message, { db }) => {
     db.update(videos).set({ error: message }).where(inArray(videos.id, videoIds)).run();
   },
@@ -71,6 +76,7 @@ export const onGiveUp: { [T in JobType]?: (payload: JobPayloads[T], message: str
   },
   "post.publish": ({ postId }, message, { db }) => failPost(db, postId, message),
   "post.comment": ({ postId }, message, { db }) => failPost(db, postId, `Chưa comment được link: ${message}`),
+  "reference.analyze": ({ referenceId }, message, { db }) => failReference(db, referenceId, message),
 };
 
 export function isJobType(type: string): type is JobType {

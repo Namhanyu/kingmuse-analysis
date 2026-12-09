@@ -17,9 +17,12 @@ import { ensureDirFor, mediaRel, removeMedia, saveUpload, UploadError } from "@/
 import { attachUpload, continueToClips, maybeAssemble, regenerate, startBuild } from "@/server/pipeline/build";
 import { approveVideo, cancelPost, exportPackage, markPostedManually, rejectVideo, reschedulePost, scheduleApproved, unapproveVideo } from "@/server/pipeline/publish";
 import { HARD_DAILY_CAP } from "@/server/pipeline/scheduler";
+import { queueReference, removeReference } from "@/server/pipeline/reference";
 import { createVideos, editScene } from "@/server/pipeline/script";
 import { shingles } from "@/server/pipeline/text";
+import { parseVideoUrl, ytdlpAvailable } from "@/server/providers/download/ytdlp";
 import { FacebookPageClient, GraphApiError } from "@/server/providers/facebook/graph";
+import { claudeConfigured } from "@/server/providers/llm/claude";
 import { MuseUseapiClient, UseapiError } from "@/server/providers/video/muse-useapi";
 
 export type FormState = { error?: string; ok?: string };
@@ -252,30 +255,77 @@ export async function deleteOutfit(_prev: FormState, fd: FormData): Promise<Form
 
 // ---------- Cấu trúc học từ video mẫu ----------
 
+/** Đọc phần bộ khung từ form: tên, ý chính và các cảnh (mỗi dòng "việc cảnh làm | gợi ý hình"). */
+function cardInput(fd: FormData) {
+  const label = z.string().min(3, "Đặt tên cho góc.").max(80).parse(str(fd, "label"));
+  const summary = z.string().min(10, "Tóm tắt ý chính của góc trong một câu.").max(300).parse(str(fd, "summary"));
+  const lines = str(fd, "scenes").split("\n").map((l) => l.trim()).filter(Boolean);
+  if (lines.length < 2 || lines.length > 5) throw new Error("Ghi từ 2 đến 5 cảnh, mỗi cảnh một dòng.");
+  const sceneList = lines.map((line) => {
+    const [purpose, shot = ""] = line.split("|").map((p) => p.trim());
+    return { purpose: purpose.slice(0, 300), shot: (shot || "Nhân vật và sản phẩm trong bối cảnh sử dụng thật.").slice(0, 300) };
+  });
+  return { label, card: { summary, scenes: sceneList } };
+}
+
 export async function addReference(_prev: FormState, fd: FormData): Promise<FormState> {
   return act(() => {
-    const label = z.string().min(3, "Đặt tên cho cấu trúc.").max(80).parse(str(fd, "label"));
-    const summary = z.string().min(10, "Tóm tắt ý chính của cấu trúc trong một câu.").max(300).parse(str(fd, "summary"));
-    const lines = str(fd, "scenes").split("\n").map((l) => l.trim()).filter(Boolean);
-    if (lines.length < 2 || lines.length > 5) throw new Error("Ghi từ 2 đến 5 cảnh, mỗi cảnh một dòng.");
-    const sceneList = lines.map((line) => {
-      const [purpose, shot = ""] = line.split("|").map((p) => p.trim());
-      return { purpose: purpose.slice(0, 300), shot: (shot || "Nhân vật và sản phẩm trong bối cảnh sử dụng thật.").slice(0, 300) };
-    });
+    const { label, card } = cardInput(fd);
     // Lời của video mẫu không được lưu: chỉ giữ dấu vân tay cụm từ để phát hiện kịch bản mới bị trùng.
     const transcript = str(fd, "transcript");
     getDb()
       .insert(referenceVideos)
-      .values({ sourceType: "manual", sourceLabel: label, structureCard: { summary, scenes: sceneList }, shingles: transcript ? shingles(transcript) : [] })
+      .values({ sourceType: "manual", sourceLabel: label, structureCard: card, shingles: transcript ? shingles(transcript) : [] })
       .run();
-    return `Đã thêm cấu trúc "${label}".`;
+    return `Đã thêm góc "${label}".`;
+  });
+}
+
+/** Sửa bộ khung của một góc (kể cả góc do AI rút ra). Dấu vân tay lời gốc giữ nguyên. */
+export async function updateReference(_prev: FormState, fd: FormData): Promise<FormState> {
+  return act(() => {
+    const id = idInput.parse(fd.get("id"));
+    const { label, card } = cardInput(fd);
+    const db = getDb();
+    const ref = db.select().from(referenceVideos).where(eq(referenceVideos.id, id)).get();
+    if (!ref || ref.status !== "ready") throw new Error("Góc này chưa sẵn sàng để sửa.");
+    db.update(referenceVideos).set({ sourceLabel: label, structureCard: card }).where(eq(referenceVideos.id, id)).run();
+    return "Đã lưu.";
+  });
+}
+
+/** Số video mẫu nhận trong một lần gửi. Mỗi video là một lựa chọn của người dùng; không có chế độ quét cả kênh. */
+const MAX_REFERENCES_PER_SUBMIT = 10;
+
+export async function analyzeReferences(_prev: FormState, fd: FormData): Promise<FormState> {
+  return act(async () => {
+    const db = getDb();
+    const uploads = files(fd, "videos");
+    const links = [...new Set(str(fd, "links").split(/\s+/).filter(Boolean))];
+    const total = uploads.length + links.length;
+    if (total === 0) throw new Error("Chọn tệp video hoặc dán ít nhất một link.");
+    if (total > MAX_REFERENCES_PER_SUBMIT) throw new Error(`Mỗi lần tối đa ${MAX_REFERENCES_PER_SUBMIT} video mẫu.`);
+    if (!(await claudeConfigured())) throw new Error("Tự rút bộ khung cần Claude: chạy ant auth login hoặc thêm ANTHROPIC_API_KEY vào .env.local. Trong lúc chưa có, hãy ghi bộ khung bằng tay ở bên dưới.");
+    const urls = links.map(parseVideoUrl);
+    if (urls.length && !(await ytdlpAvailable())) throw new Error("Phân tích theo link cần yt-dlp (cài bằng: brew install yt-dlp). Hoặc tải video về máy rồi chọn tệp.");
+
+    // Lưu hết tệp trước; một tệp không hợp lệ thì không nhận tệp nào, để không có việc chạy dở.
+    const saved: { rel: string; name: string }[] = [];
+    try {
+      for (const file of uploads) saved.push({ rel: await saveUpload(file, mediaRel("references"), "video"), name: file.name });
+    } catch (err) {
+      await Promise.all(saved.map((f) => removeMedia(f.rel)));
+      throw err;
+    }
+    for (const f of saved) queueReference(db, { sourceType: "file", sourcePath: f.rel, label: f.name.replace(/\.[^.]+$/, "") || "Video mẫu" });
+    for (const url of urls) queueReference(db, { sourceType: "url", sourceUrl: url.href, label: `Video từ ${url.hostname.replace(/^www\./, "")}` });
+    logEvent(db, "reference", `Nhận ${total} video mẫu để rút bộ khung`);
+    return `Đã nhận ${total} video mẫu, đang phân tích.`;
   });
 }
 
 export async function deleteReference(_prev: FormState, fd: FormData): Promise<FormState> {
-  return act(() => {
-    getDb().delete(referenceVideos).where(eq(referenceVideos.id, idInput.parse(fd.get("id")))).run();
-  });
+  return act(() => removeReference(getDb(), idInput.parse(fd.get("id"))));
 }
 
 // ---------- Video ----------

@@ -11,6 +11,7 @@ import { keyframeRequest, loadScene } from "./pipeline/build";
 import { reviewBlockers } from "./pipeline/publish";
 import { capOn, vnDayStart } from "./pipeline/scheduler";
 import { asrInstalled } from "./providers/asr/whisper";
+import { ytdlpAvailable } from "./providers/download/ytdlp";
 import { claudeConfigured } from "./providers/llm/script-writer";
 import { buildClipPrompt } from "./providers/video/muse-useapi";
 
@@ -54,6 +55,7 @@ export async function getSetupStatus() {
     ffmpeg: await ffmpegVersion(),
     worker: workerAlive(),
     asr: asrInstalled(),
+    ytdlp: await ytdlpAvailable(),
     healthyMuseAccounts: db.select({ n: count() }).from(museAccounts).where(and(eq(museAccounts.status, "healthy"), eq(museAccounts.transport, "useapi"))).get()!.n,
     pages: db.select({ n: count() }).from(pages).get()!.n,
     products: db.select({ n: count() }).from(products).get()!.n,
@@ -121,7 +123,23 @@ export async function listAngles() {
   const refs = getDb().select().from(referenceVideos).orderBy(desc(referenceVideos.id)).all();
   return {
     builtIn: BUILT_IN_ANGLES,
-    custom: refs.filter((r) => r.structureCard).map((r) => ({ id: `ref:${r.id}`, refId: r.id, name: r.sourceLabel, summary: r.structureCard!.summary, scenes: r.structureCard!.scenes, checksOverlap: r.shingles.length > 0 })),
+    custom: refs
+      .filter((r) => r.status === "ready" && r.structureCard)
+      .map((r) => ({
+        id: `ref:${r.id}`,
+        refId: r.id,
+        name: r.sourceLabel,
+        summary: r.structureCard!.summary,
+        scenes: r.structureCard!.scenes,
+        checksOverlap: r.shingles.length > 0,
+        auto: r.sourceType !== "manual",
+        note: r.note,
+        sourceUrl: r.sourceUrl,
+      })),
+    /** Video mẫu đang chờ phân tích hoặc phân tích không được. */
+    inbox: refs
+      .filter((r) => r.status !== "ready")
+      .map((r) => ({ refId: r.id, label: r.sourceLabel, status: r.status as "analyzing" | "failed", error: r.error, sourceUrl: r.sourceUrl, createdAt: r.createdAt })),
   };
 }
 
@@ -264,6 +282,9 @@ export async function getWaiting() {
   for (const p of await listPosts()) {
     if (p.status === "error" || (p.error && p.status !== "commented")) items.push({ href: "/schedule", text: `Bài trên "${p.pageName}" cần xử lý: ${p.error}`, tone: "bad" });
     else if (p.manual && p.status === "queued" && p.scheduledAt.getTime() < soon) items.push({ href: "/schedule", text: `Tới giờ đăng tay lên "${p.pageName}": ${p.title}`, tone: "wait" });
+  }
+  for (const r of db.select().from(referenceVideos).where(eq(referenceVideos.status, "failed")).all()) {
+    items.push({ href: "/angles", text: `Video mẫu "${r.sourceLabel}" không rút được bộ khung: ${r.error ?? "lỗi không rõ"}`, tone: "bad" });
   }
   for (const a of db.select().from(museAccounts).where(eq(museAccounts.status, "disabled")).all()) {
     if (a.lastError) items.push({ href: "/settings", text: `Tài khoản Muse "${a.label}" đã bị tắt: ${a.lastError}`, tone: "bad" });

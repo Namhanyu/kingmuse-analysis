@@ -66,9 +66,18 @@ export type StructureCard = {
 
 export const referenceVideos = sqliteTable("reference_videos", {
   id: id(),
-  /** "manual": người dùng tự ghi lại cấu trúc khi xem video mẫu. */
+  /** "manual": người dùng tự ghi bộ khung. "file" / "url": app tự rút bộ khung từ một video người dùng đưa vào. */
   sourceType: text("source_type", { enum: ["manual", "file", "url"] }).notNull(),
   sourceLabel: text("source_label").notNull(),
+  /** analyzing: đang chờ phân tích. failed: không rút được bộ khung (xem `error`). */
+  status: text("status", { enum: ["analyzing", "ready", "failed"] }).notNull().default("ready"),
+  error: text("error"),
+  /** Điều người dùng nên biết về kết quả, ví dụ "không nghe được lời nên không kiểm tra trùng lời". */
+  note: text("note").notNull().default(""),
+  /** Tệp video mẫu trong lúc chờ phân tích. Luôn bị xoá khi phân tích xong hoặc bỏ cuộc. */
+  sourcePath: text("source_path"),
+  /** Link người dùng dán vào, giữ lại để nhớ bộ khung học từ đâu. */
+  sourceUrl: text("source_url"),
   structureCard: json<StructureCard>("structure_card"),
   /** Dấu vân tay n-gram của lời gốc, chỉ để kiểm tra kịch bản mới có trùng không. */
   shingles: json<string[]>("shingles").notNull().default([]),

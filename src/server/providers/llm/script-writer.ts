@@ -2,13 +2,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
-import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { PermanentJobError } from "../../jobs/queue";
 import { run } from "../../media/ffmpeg";
 import type { Angle } from "../../pipeline/angles";
 import { checkScript, hasBlocking, type ScriptFlag } from "../../pipeline/script-guard";
 import { countWords } from "../../pipeline/text";
+import { askStructured, claudeConfigured, jpegBlock } from "./claude";
 
 /**
  * Viết kịch bản video từ dữ kiện sản phẩm. Bộ viết KHÔNG bao giờ nhận lời của
@@ -109,7 +108,7 @@ async function imageBlocks(files: string[]): Promise<Anthropic.Beta.BetaImageBlo
       // Thu nhỏ trước khi gửi: đủ để nhận ra sản phẩm, không tốn token và không vượt giới hạn kích thước ảnh.
       const small = path.join(dir, `${i}.jpg`);
       await run("ffmpeg", ["-v", "error", "-i", path.resolve(file), "-vf", "scale='min(1024,iw)':-2", "-frames:v", "1", "-q:v", "4", "-y", small]);
-      blocks.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: (await fs.readFile(small)).toString("base64") } });
+      blocks.push(await jpegBlock(small));
     }
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
@@ -123,28 +122,13 @@ export class ClaudeScriptWriter implements ScriptWriter {
   constructor(private readonly client: Anthropic = new Anthropic()) {}
 
   private async ask(messages: Anthropic.Beta.BetaMessageParam[]): Promise<{ variants: ScriptVariant[]; raw: Anthropic.Beta.BetaContentBlock[] }> {
-    try {
-      const response = await this.client.beta.messages.parse({
-        model: "claude-opus-5-5",
-        max_tokens: 16000,
-        // Nếu model chính từ chối vì lý do chính sách, API tự chạy lại trên model dự phòng trong cùng lần gọi.
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        thinking: { type: "adaptive" },
-        output_config: { effort: "medium", format: betaZodOutputFormat(outputSchema) },
-        system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
-        messages,
-      });
-      if (response.stop_reason === "refusal") throw new PermanentJobError("Claude từ chối viết kịch bản cho sản phẩm này. Xem lại thông tin sản phẩm.");
-      if (response.stop_reason === "max_tokens" || !response.parsed_output) throw new Error("Claude trả kịch bản không đầy đủ.");
-      return { variants: response.parsed_output.variants, raw: response.content };
-    } catch (err) {
-      if (err instanceof Anthropic.AuthenticationError) throw new PermanentJobError("Khoá Claude API không hợp lệ. Kiểm tra ANTHROPIC_API_KEY trong .env.local.");
-      if (err instanceof Anthropic.PermissionDeniedError || err instanceof Anthropic.BadRequestError) {
-        throw new PermanentJobError(`Claude API từ chối yêu cầu: ${err.message}`);
-      }
-      throw err; // 429, 5xx, mất mạng: SDK đã tự thử lại, phần còn lại để hàng đợi thử lại sau.
-    }
+    const { parsed, raw } = await askStructured(this.client, {
+      system: SYSTEM,
+      messages,
+      schema: outputSchema,
+      refusal: "Claude từ chối viết kịch bản cho sản phẩm này. Xem lại thông tin sản phẩm.",
+    });
+    return { variants: parsed.variants, raw };
   }
 
   async write(req: ScriptRequest): Promise<WrittenScript[]> {
@@ -216,15 +200,6 @@ export class TemplateScriptWriter implements ScriptWriter {
 }
 
 /** Có khoá hoặc hồ sơ đăng nhập Claude thì dùng Claude; không thì viết theo mẫu. */
-export async function claudeConfigured(): Promise<boolean> {
-  if (process.env.ANTHROPIC_API_KEY?.trim() || process.env.ANTHROPIC_AUTH_TOKEN?.trim()) return true;
-  try {
-    return (await fs.readdir(path.join(os.homedir(), ".config", "anthropic"))).length > 0;
-  } catch {
-    return false;
-  }
-}
-
 export const pickScriptWriter = async (): Promise<ScriptWriter> => ((await claudeConfigured()) ? new ClaudeScriptWriter() : new TemplateScriptWriter());
 
-export { hasBlocking };
+export { claudeConfigured, hasBlocking };

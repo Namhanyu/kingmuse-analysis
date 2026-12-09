@@ -82,6 +82,7 @@ function todo(s: SetupStatus): { done: boolean; title: string; how: string }[] {
     { done: s.claude, title: "Claude API để viết kịch bản", how: "Chạy ant auth login, hoặc thêm ANTHROPIC_API_KEY vào .env.local. Khi chưa có, kịch bản được ghép từ mẫu và cần bạn sửa lời." },
     { done: s.useapi && s.healthyMuseAccounts > 0, title: "Muse tự động", how: "Thêm USEAPI_TOKEN vào .env.local và một tài khoản Muse trong Cài đặt. Khi chưa có, bạn vẫn dựng thủ công được." },
     { done: s.asr, title: "Tự nghe lại lời trong clip", how: "Chạy: pnpm asr:setup. Khi chưa có, mỗi cảnh sẽ nhắc bạn tự nghe lại." },
+    { done: s.ytdlp, title: "Rút bộ khung từ link video mẫu", how: "Cài bằng lệnh: brew install yt-dlp. Khi chưa có, bạn tải video mẫu về máy rồi chọn tệp ở trang Góc nội dung." },
     { done: s.pages > 0, title: "Page Facebook để đăng", how: "Thêm page trong Lịch đăng. Có token thì đăng tự động, không có thì app xuất gói đăng tay." },
     { done: s.shopee, title: "Shopee Open API để mỗi bài có link riêng", how: "Thêm SHOPEE_APP_ID và SHOPEE_APP_SECRET vào .env.local. Khi chưa có, app dùng link tiếp thị bạn dán ở sản phẩm." },
   ];

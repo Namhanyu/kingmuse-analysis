@@ -8,6 +8,13 @@
       "when": 1796793653015,
       "tag": "0000_bizarre_aaron_stack",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796799754010,
+      "tag": "0001_romantic_red_ghost",
+      "breakpoints": true
     }
   ]
 }

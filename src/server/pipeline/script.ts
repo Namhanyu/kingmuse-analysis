@@ -30,7 +30,7 @@ function resolveAngle(db: Db, code: string): { angle: Angle; shingles: string[] 
   const refId = /^ref:(\d+)$/.exec(code)?.[1];
   if (!refId) return null;
   const ref = db.select().from(referenceVideos).where(eq(referenceVideos.id, Number(refId))).get();
-  if (!ref?.structureCard) return null;
+  if (!ref?.structureCard || ref.status !== "ready") return null;
   return { angle: { id: code, name: ref.sourceLabel, ...ref.structureCard }, shingles: ref.shingles };
 }
 

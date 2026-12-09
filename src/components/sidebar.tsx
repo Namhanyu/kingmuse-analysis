@@ -7,6 +7,7 @@ const items = [
   { href: "/", label: "Tổng quan" },
   { href: "/products", label: "Sản phẩm" },
   { href: "/characters", label: "Nhân vật" },
+  { href: "/angles", label: "Góc nội dung" },
   { href: "/videos", label: "Video" },
   { href: "/schedule", label: "Lịch đăng" },
   { href: "/activity", label: "Hoạt động" },

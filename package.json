@@ -3,25 +3,41 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H 127.0.0.1",
     "build": "next build",
-    "start": "next start",
-    "lint": "eslint"
+    "start": "next start -H 127.0.0.1",
+    "worker": "tsx --env-file-if-exists=.env.local src/server/jobs/run-worker.ts",
+    "test": "vitest run",
+    "typecheck": "next typegen && tsc --noEmit",
+    "lint": "eslint",
+    "db:generate": "drizzle-kit generate",
+    "asr:setup": "uv sync --project sidecar/asr",
+    "spike:muse": "tsx --env-file-if-exists=.env.local scripts/spikes/muse.ts",
+    "spike:facebook": "tsx --env-file-if-exists=.env.local scripts/spikes/facebook.ts",
+    "spike:shopee": "tsx --env-file-if-exists=.env.local scripts/spikes/shopee.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "better-sqlite3": "^13.2.0",
+    "drizzle-orm": "^0.45.4",
     "next": "16.5.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "drizzle-kit": "^0.31.11",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
-    "typescript": "^5"
+    "tsx": "^4.23.15",
+    "typescript": "^5",
+    "vitest": "^5.1.2"
   },
   "packageManager": "pnpm@11.1.3"
 }
